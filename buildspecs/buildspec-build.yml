@@ -1,0 +1,120 @@
+# =============================================================================
+# BUILDSPEC: Docker Build & ECR Push Stage
+# Repo: app-repo (root)
+#
+# The Dockerfile is at the repo root, so `docker build .` works without
+# any directory changes.
+#
+# Outputs at repo root (passed as BuildArtifact to the Deploy stage):
+#   taskdef.json         — ECS task definition with IMAGE1_NAME placeholder
+#   imagedefinitions.json — standard CodePipeline ECS rolling-deploy format
+# =============================================================================
+version: 0.2
+
+env:
+  variables:
+    PYTHONDONTWRITEBYTECODE: "1"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== Docker build phase started at $(date) ==="
+      - 'echo "ECR Repository: $ECR_REPO_URL"'
+      - COMMIT_HASH=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c 1-8)
+      - IMAGE_TAG=${COMMIT_HASH:-latest}
+      - BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+      - 'echo "Image tag: $IMAGE_TAG"'
+      - 'echo "Build date: $BUILD_DATE"'
+      - aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com
+      # Pull the previous latest image to use as a layer cache — speeds up builds
+      # when only app code changes (pip/venv layers are reused from the cache).
+      # The "|| true" ensures the build continues even if no prior image exists.
+      - docker pull ${ECR_REPO_URL}:latest || true
+
+  build:
+    commands:
+      - echo "=== Building Docker image ==="
+      # Dockerfile is at the repo root — no cd required
+      - |
+        docker build \
+          --cache-from ${ECR_REPO_URL}:latest \
+          --build-arg APP_VERSION="${IMAGE_TAG}" \
+          --build-arg BUILD_DATE="${BUILD_DATE}" \
+          --build-arg GIT_COMMIT="${CODEBUILD_RESOLVED_SOURCE_VERSION}" \
+          --tag ${ECR_REPO_URL}:${IMAGE_TAG} \
+          --tag ${ECR_REPO_URL}:latest \
+          .
+
+      - echo "=== Image built successfully ==="
+      - docker images ${ECR_REPO_URL}:${IMAGE_TAG} --format "Image size built successfully"
+
+  post_build:
+    commands:
+      - echo "=== Pushing image to ECR ==="
+      - docker push ${ECR_REPO_URL}:${IMAGE_TAG}
+      - docker push ${ECR_REPO_URL}:latest
+
+      - echo "=== Generating deployment artifacts ==="
+
+      # -----------------------------------------------------------------------
+      # taskdef.json — written to the repo root (becomes BuildArtifact root)
+      # IMAGE1_NAME is replaced by CodePipeline's Deploy stage with the actual
+      # ECR image URI that was just pushed.
+      # -----------------------------------------------------------------------
+      - |
+        cat > taskdef.json << EOF
+        {
+          "family": "${APP_NAME}",
+          "networkMode": "awsvpc",
+          "requiresCompatibilities": ["FARGATE"],
+          "cpu": "256",
+          "memory": "512",
+          "executionRoleArn": "${TASK_EXEC_ROLE_ARN}",
+          "taskRoleArn": "${TASK_ROLE_ARN}",
+          "containerDefinitions": [
+            {
+              "name": "${APP_NAME}",
+              "image": "<IMAGE1_NAME>",
+              "essential": true,
+              "portMappings": [
+                { "containerPort": 5000, "hostPort": 5000, "protocol": "tcp" }
+              ],
+              "environment": [
+                { "name": "FLASK_ENV",        "value": "production" },
+                { "name": "APP_VERSION",      "value": "${IMAGE_TAG}" },
+                { "name": "APP_PORT",         "value": "5000" },
+                { "name": "DEPLOY_TIMESTAMP", "value": "${BUILD_DATE}" }
+              ],
+              "healthCheck": {
+                "command": ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/health')\" || exit 1"],
+                "interval": 30,
+                "timeout": 5,
+                "retries": 3,
+                "startPeriod": 60
+              },
+              "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                  "awslogs-group": "/ecs/${NAME_PREFIX}/${APP_NAME}",
+                  "awslogs-region": "${AWS_DEFAULT_REGION}",
+                  "awslogs-stream-prefix": "ecs"
+                }
+              }
+            }
+          ]
+        }
+        EOF
+
+      - printf '{"ImageURI":"%s"}' "${ECR_REPO_URL}:${IMAGE_TAG}" > imageDetail.json
+
+      - echo "=== Build artifacts ==="
+      - cat taskdef.json
+      - cat imageDetail.json
+      - echo "=== Build stage completed at $(date) ==="
+
+# taskdef.json    — ECS task definition with <IMAGE1_NAME> placeholder
+# imageDetail.json — {"ImageURI":"..."} consumed by the CodeDeployToECS deploy action
+artifacts:
+  files:
+    - taskdef.json
+    - imageDetail.json

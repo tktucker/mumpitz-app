@@ -1,0 +1,40 @@
+# =============================================================================
+# BUILDSPEC: Lint Stage
+# Repo: app-repo (root)
+# Tool: flake8 (PEP8 + bugbear)
+# =============================================================================
+version: 0.2
+
+env:
+  variables:
+    PYTHONDONTWRITEBYTECODE: "1"
+    PYTHONUNBUFFERED: "1"
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.11
+    commands:
+      - echo "=== Installing lint dependencies ==="
+      - pip install --quiet flake8 flake8-bugbear flake8-docstrings
+
+  pre_build:
+    commands:
+      - echo "=== Lint phase started at $(date) ==="
+      - python --version
+
+  build:
+    commands:
+      - echo "=== Running flake8 ==="
+      # .flake8 config is at the repo root — flake8 picks it up automatically
+      - flake8 src/ --statistics --count
+      - echo "=== flake8 passed — no violations found ==="
+
+  post_build:
+    commands:
+      - echo "=== Lint completed successfully at $(date) ==="
+
+artifacts:
+  files:
+    - buildspecs/buildspec-lint.yml
+  discard-paths: yes

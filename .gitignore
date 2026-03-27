@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Test / scan reports (generated at runtime by CodeBuild)
+test-results.xml
+integration-test-results.xml
+bandit-report.json
+pip-audit-report.json
+taskdef.json
+imagedefinitions.json
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

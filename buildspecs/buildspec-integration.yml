@@ -1,0 +1,66 @@
+# =============================================================================
+# BUILDSPEC: Integration Test Stage
+# Repo: app-repo (root)
+# Runs pytest integration tests against the live ECS service via ALB.
+# =============================================================================
+version: 0.2
+
+env:
+  variables:
+    PYTHONDONTWRITEBYTECODE: "1"
+    PYTHONUNBUFFERED: "1"
+    APP_BASE_URL: "http://localhost:5000"  # overridden by Terraform CodeBuild env var
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.11
+    commands:
+      - echo "=== Installing integration test dependencies ==="
+      - pip install --quiet pytest pytest-cov requests
+
+  pre_build:
+    commands:
+      - echo "=== Integration test phase started at $(date) ==="
+      - 'echo "Testing against: $APP_BASE_URL"'
+
+      - |
+        echo "Waiting for service to be ready..."
+        for i in $(seq 1 10); do
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" ${APP_BASE_URL}/health || echo "000")
+          if [ "$STATUS" = "200" ]; then
+            echo "✅ Service is ready (attempt $i)"
+            break
+          fi
+          echo "⏳ Attempt $i/10: got HTTP $STATUS — retrying in 5s..."
+          sleep 5
+        done
+
+        if [ "$STATUS" != "200" ]; then
+          echo "❌ Service did not become healthy after 10 attempts"
+          exit 1
+        fi
+
+  build:
+    commands:
+      - echo "=== Running integration tests ==="
+      # tests/ directory is at the repo root
+      - pytest tests/integration/
+          --junitxml=integration-test-results.xml
+          -v
+          --tb=short
+
+  post_build:
+    commands:
+      - echo "=== Integration tests completed at $(date) ==="
+
+reports:
+  integration-test-report:
+    files:
+      - integration-test-results.xml
+    file-format: JUNITXML
+
+artifacts:
+  files:
+    - integration-test-results.xml
+  discard-paths: yes

@@ -1,0 +1,70 @@
+# =============================================================================
+# BUILDSPEC: Security Scan Stage
+# Repo: app-repo (root)
+# Tools: bandit (SAST) + pip-audit (SCA)
+# =============================================================================
+version: 0.2
+
+env:
+  variables:
+    PYTHONDONTWRITEBYTECODE: "1"
+    PYTHONUNBUFFERED: "1"
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.11
+    commands:
+      - echo "=== Installing security tools ==="
+      - pip install --quiet bandit[toml] pip-audit
+
+  pre_build:
+    commands:
+      - echo "=== Security scan started at $(date) ==="
+      - bandit --version
+      - pip-audit --version
+
+  build:
+    commands:
+      - echo "=== Running bandit SAST ==="
+      # pyproject.toml at repo root contains [tool.bandit] config
+      - bandit -r src/ -ll -ii --format json -o bandit-report.json || BANDIT_EXIT=$?
+      - bandit -r src/ -ll -ii --format text || true
+
+      - |
+        if [ "${BANDIT_EXIT:-0}" != "0" ]; then
+          echo "❌ bandit found security issues — see bandit-report.json"
+          cat bandit-report.json | python3 -c "
+        import json, sys
+        report = json.load(sys.stdin)
+        highs = [r for r in report.get('results', []) if r['issue_severity'] == 'HIGH']
+        print(f'HIGH severity issues: {len(highs)}')
+        for h in highs:
+            print(f\"  {h['filename']}:{h['line_number']} — {h['issue_text']}\")
+        sys.exit(1 if highs else 0)
+          "
+        fi
+
+      - echo "=== Running pip-audit (dependency vulnerability scan) ==="
+      # requirements.txt is at the repo root
+      - pip-audit --requirement requirements.txt --format json --output pip-audit-report.json || PIP_AUDIT_EXIT=$?
+      - pip-audit --requirement requirements.txt || true
+
+      - |
+        if [ "${PIP_AUDIT_EXIT:-0}" != "0" ]; then
+          echo "❌ pip-audit found vulnerable dependencies!"
+          cat pip-audit-report.json
+          exit 1
+        fi
+
+      - echo "=== ✅ Security scan passed ==="
+
+  post_build:
+    commands:
+      - echo "=== Security scan completed at $(date) ==="
+
+artifacts:
+  files:
+    - bandit-report.json
+    - pip-audit-report.json
+  discard-paths: yes

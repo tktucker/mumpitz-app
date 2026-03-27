@@ -1,0 +1,13 @@
+[tool.bandit]
+# Bandit security scan configuration
+exclude_dirs = ["tests", ".venv", "venv"]
+skips = []
+# Severity: HIGH, MEDIUM, LOW
+# Confidence: HIGH, MEDIUM, LOW
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "--tb=short -v"

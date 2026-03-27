@@ -1,0 +1,70 @@
+# =============================================================================
+# APPSPEC.YAML — CodeDeploy ECS Blue/Green Deployment Specification
+# =============================================================================
+#
+# For ECS blue/green, the AppSpec format is different from EC2:
+#   - version: must be "0.0"
+#   - Resources: points to the ECS service + container port mapping
+#   - Hooks: optional Lambda functions invoked at lifecycle events
+#
+# Lifecycle hook order:
+#   BeforeInstall           → runs before new task set is created
+#   AfterInstall            → runs after new task set is created (before traffic)
+#   AfterAllowTestTraffic   → runs after test listener routes to green
+#   BeforeAllowTraffic      → runs just before production traffic shifts
+#   AfterAllowTraffic       → runs after production traffic shifts to green
+#
+# This file lives in the repo root so CodePipeline can reference it as:
+#   AppSpecTemplatePath = "app/appspec.yaml"
+#   AppSpecTemplateArtifact = "SourceArtifact"
+# =============================================================================
+
+version: 0.0
+
+Resources:
+  - TargetService:
+      Type: AWS::ECS::Service
+      Properties:
+        # TaskDefinition: populated by CodePipeline from taskdef.json
+        # (CodePipeline replaces this with the newly registered task def ARN)
+        TaskDefinition: <TASK_DEFINITION>
+
+        LoadBalancerInfo:
+          ContainerName: "flask-api"   # Must match container name in taskdef.json
+          ContainerPort: 5000          # Must match containerPort in taskdef.json
+
+        # Optional: override the platform version
+        # PlatformVersion: "LATEST"
+
+        # NetworkConfiguration is inherited from the existing ECS service;
+        # you don't need to re-specify it here for blue/green ECS deployments
+
+Hooks:
+  # Each hook is an optional Lambda function ARN.
+  # Remove hooks you don't need — they're all optional.
+  # Hooks are where you'd run smoke tests, send notifications, etc.
+
+  # BeforeInstall:
+  #   - location: hooks/before_install
+  #     timeout: 60
+
+  # AfterInstall:
+  #   - location: hooks/after_install
+  #     timeout: 60
+
+  # AfterAllowTestTraffic:
+  # Called AFTER the test listener (port 8080) routes to the green task set.
+  # This is the best place to run automated smoke tests against :8080
+  # before committing to a full traffic shift.
+  # - location: hooks/after_allow_test_traffic
+  #   timeout: 300
+
+  # BeforeAllowTraffic:
+  #   - location: hooks/before_allow_traffic
+  #     timeout: 60
+
+  # AfterAllowTraffic:
+  # Called after production traffic (port 80) is fully shifted to green.
+  # Good place to send deployment success notifications.
+  # - location: hooks/after_allow_traffic
+  #   timeout: 60

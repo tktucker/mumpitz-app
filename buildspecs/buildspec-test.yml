@@ -1,0 +1,61 @@
+# =============================================================================
+# BUILDSPEC: Unit Test Stage
+# Repo: app-repo (root)
+# Tool: pytest + pytest-cov
+# Fails if any test fails OR if coverage drops below 80%
+# =============================================================================
+version: 0.2
+
+env:
+  variables:
+    PYTHONDONTWRITEBYTECODE: "1"
+    PYTHONUNBUFFERED: "1"
+    FLASK_ENV: "testing"
+    COVERAGE_THRESHOLD: "80"
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.11
+    commands:
+      - echo "=== Installing test dependencies ==="
+      - pip install --quiet -r requirements-dev.txt
+
+  pre_build:
+    commands:
+      - echo "=== Unit test phase started at $(date) ==="
+      - python --version
+      - pytest --version
+
+  build:
+    commands:
+      - echo "=== Running unit tests with coverage ==="
+      # requirements-dev.txt and pyproject.toml are at the repo root
+      - pytest tests/unit/
+          --cov=src
+          --cov-report=xml:coverage.xml
+          --cov-report=term-missing
+          --cov-fail-under=${COVERAGE_THRESHOLD}
+          --junitxml=test-results.xml
+          -v
+
+  post_build:
+    commands:
+      - echo "=== Unit tests completed at $(date) ==="
+
+reports:
+  unit-test-report:
+    files:
+      - test-results.xml
+    file-format: JUNITXML
+
+  coverage-report:
+    files:
+      - coverage.xml
+    file-format: COBERTURAXML
+
+artifacts:
+  files:
+    - test-results.xml
+    - coverage.xml
+  discard-paths: yes
